@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>渦粒子尾流模擬 Vortex Particle Wake</title>
+<style>
+:root{--bg:#0b1220;--card:#131e33;--card2:#0f1930;--ink:#e8eefb;--mut:#9db1d4;--acc:#a78bfa;--acc2:#fb923c;--line:#2c2a55}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;background:linear-gradient(160deg,#0b1220,#171233 60%,#0b1220);color:var(--ink)}
+header{padding:22px 16px 6px;max-width:1080px;margin:auto}
+h1{margin:0;font-size:clamp(22px,5vw,34px)}h1 span{color:var(--acc);font-size:.55em;display:block;margin-top:4px;letter-spacing:.14em;text-transform:uppercase}
+.sub{color:var(--mut);line-height:1.65;max-width:780px}
+main{max-width:1080px;margin:auto;padding:12px 16px 28px;display:grid;gap:14px}
+@media(min-width:860px){main{grid-template-columns:320px 1fr}.wide{grid-column:1/-1}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.card h2{margin:0 0 12px;font-size:16px;color:var(--acc)}
+label{display:block;font-size:13px;color:var(--mut);margin:12px 0 4px}label b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}
+select{width:100%;padding:9px;border-radius:10px;background:var(--card2);color:var(--ink);border:1px solid var(--line)}
+.presets,.row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+button{background:var(--card2);color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:8px 14px;cursor:pointer;font-size:14px}
+button:hover,button.on{border-color:var(--acc);color:var(--acc)}
+canvas{width:100%;height:auto;display:block;background:#0a0f24;border-radius:12px;border:1px solid var(--line)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:10px;margin-top:12px}
+.stat{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:10px}
+.stat small{color:var(--mut);display:block;font-size:12px}.stat strong{font-size:19px;font-variant-numeric:tabular-nums}
+.note{color:var(--mut);line-height:1.7;font-size:14px}.note code{color:var(--acc2)}
+footer{max-width:1080px;margin:auto;padding:0 16px 34px;color:var(--mut);font-size:13px;line-height:1.7}
+.legend{font-size:13px;color:var(--mut);margin-top:8px}.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin:0 4px 0 10px}
+</style>
+</head>
+<body>
+<header>
+<h1>渦粒子尾流模擬<span>Vortex Particle Wake · Discrete Vortex Method</span></h1>
+<p class="sub">離散渦法（discrete vortex method）：平板以四分之一弦長處的束縛渦（bound vortex）代表，每個時間步在後緣脫落（shed）一個渦粒子（vortex blob），強度由 Kelvin 環量守恆決定；所有粒子以 Biot–Savart 定律互相誘導速度，並以黏性核心擴散（core spreading）正則化奇異性。可觀察啟動渦（starting vortex）捲起，或切換至 Kelvin–Helmholtz 剪切層不穩定捲起。</p>
+</header>
+<main>
+<section class="card">
+<h2>模擬控制</h2>
+<label>模式</label>
+<select id="mode">
+<option value="plate">平板／機翼尾流（後緣脫渦）</option>
+<option value="kh">Kelvin–Helmholtz 剪切層</option>
+</select>
+<div class="presets">
+<button data-preset="start" class="on">啟動 α=8°</button>
+<button data-preset="high">大攻角 α=16°</button>
+<button data-preset="zero">α=0°</button>
+<button data-preset="kh">KH 剪切層</button>
+</div>
+<label>攻角 α（度，平板模式）<b id="aVal"></b></label>
+<input type="range" id="alpha" min="-5" max="20" step="0.5" value="8">
+<label>時間步 dt<b id="dtVal"></b></label>
+<input type="range" id="dt" min="0.01" max="0.05" step="0.005" value="0.025">
+<label>黏性 ν（核心擴散）<b id="nuVal"></b></label>
+<input type="range" id="nu" min="0" max="0.004" step="0.0002" value="0.0006">
+<label>初始核心半徑 r<sub>c0</sub><b id="rcVal"></b></label>
+<input type="range" id="rc" min="0.03" max="0.14" step="0.01" value="0.06">
+<label>粒子數上限（效能保護）<b id="capVal"></b></label>
+<input type="range" id="cap" min="200" max="900" step="50" value="700">
+<label>KH 擾動振幅（剪切層模式）<b id="ampVal"></b></label>
+<input type="range" id="amp" min="0.01" max="0.12" step="0.01" value="0.05">
+<div class="row">
+<button id="playBtn">⏸ 暫停</button>
+<button id="stepBtn">單步</button>
+<button id="resetBtn">重置</button>
+</div>
+<p class="note">粒子數達上限時移除最舊（最下游）粒子，其環量另行記帳，總環量仍守恆。粒子間作用為 O(N²)，上限即為效能保護。</p>
+</section>
+<section class="card">
+<h2 id="viewTitle">尾流渦粒子</h2>
+<canvas id="view" width="760" height="460"></canvas>
+<div class="legend"><span class="dot" style="background:#fb923c"></span>順時針渦（Γ&lt;0）<span class="dot" style="background:#38bdf8"></span>逆時針渦（Γ&gt;0）<span class="dot" style="background:#e8eefb"></span>平板／束縛渦</div>
+<div class="stats">
+<div class="stat"><small>時間 t</small><strong id="stT">0</strong></div>
+<div class="stat"><small>粒子數 / 上限</small><strong id="stN">0</strong></div>
+<div class="stat"><small>束縛環量 Γ<sub>b</sub></small><strong id="stGb">–</strong></div>
+<div class="stat"><small>瞬時 C<sub>l</sub> ≈ −2Γ<sub>b</sub></small><strong id="stCl">–</strong></div>
+<div class="stat"><small>尾流總環量</small><strong id="stWake">–</strong></div>
+<div class="stat"><small>總環量（含已移除）</small><strong id="stTot">–</strong></div>
+</div>
+</section>
+<section class="card wide">
+<h2>升力係數歷程 C<sub>l</sub>(t)（平板模式）</h2>
+<canvas id="chart" width="1020" height="220"></canvas>
+<p class="note">物理要點：平板以集總渦法（lumped-vortex）建模——束縛渦置於 c/4、不可穿透條件施加於 3c/4，每步解出 Γ<sub>b</sub>；脫落渦強度 Γ<sub>shed</sub> = Γ<sub>b</sub><sup>old</sup> − Γ<sub>b</sub><sup>new</sup>，與新束縛環量聯立求解（不可穿透條件包含新脫落渦的誘導速度），使束縛＋尾流總環量恆為零（Kelvin 定理），並自然呈現 Wagner 啟動暫態（初始升力約為穩態一半，隨尾流遠離而增長）。粒子速度由正則化 Biot–Savart 定律給出，核心半徑依 r<sub>c</sub>² = r<sub>c0</sub>² + 4ν·age 擴散，模擬黏性渦核擴散。粒子以二階中點法（RK2）推進。本模型未含前緣分離與邊界層，大攻角結果僅為教學模型／示意，真實流場將失速。</p>
+</section>
+</main>
+<footer>
+<p><strong>免責聲明：</strong>本網站為非營利教育用途，內容為教學模型與近似模擬（二維、不可壓縮、無邊界層與失速模型），不構成任何工程設計或飛行安全依據。</p>
+</footer>
+<script>
+(function(){
+'use strict';
+var TWO_PI=2*Math.PI;
+/* Regularised Biot-Savart velocity induced by one vortex blob.
+   Gamma>0 is counter-clockwise. u=-G*dy/(2pi(r^2+rc^2)), v=G*dx/(2pi(r^2+rc^2)) */
+function inducedVelocity(x,y,px,py,gamma,rc){
+  var dx=x-px,dy=y-py,r2=dx*dx+dy*dy+rc*rc;
+  var f=gamma/(TWO_PI*r2);
+  return {u:-f*dy,v:f*dx};
+}
+function coreRadius(age,nu,rc0){ return Math.sqrt(rc0*rc0+4*nu*Math.max(age,0)); }
+
+function createSim(opts){
+  opts=opts||{};
+  var sim={
+    mode:opts.mode||'plate',
+    alphaDeg:(opts.alpha!==undefined?opts.alpha:8),
+    dt:opts.dt||0.025,
+    nu:(opts.nu!==undefined?opts.nu:0.0006),
+    rc0:opts.rc0||0.06,
+    cap:opts.cap||700,
+    amplitude:opts.amplitude||0.05,
+    deltaU:opts.deltaU||1,
+    particles:[], boundGamma:0, removedGamma:0, time:0, steps:0,
+    sheetLength:6, clHistory:[]
+  };
+  if(sim.mode==='kh'){
+    var N=140,L=sim.sheetLength,dx=L/N,i;
+    for(i=0;i<N;i++){
+      var x=-L/2+L*i/N;
+      sim.particles.push({x:x,y:sim.amplitude*Math.sin(TWO_PI*2*x/L),
+        g:-sim.deltaU*dx,age:0}); /* sheet strength: upper stream faster */
+    }
+  }
+  sim.alphaRad=function(){return sim.alphaDeg*Math.PI/180;};
+  sim.cl=function(){return -2*sim.boundGamma;};
+  sim.wakeGamma=function(){var s=0;sim.particles.forEach(function(q){s+=q.g;});return s;};
+  sim.totalGamma=function(){return sim.boundGamma+sim.wakeGamma()+sim.removedGamma;};
+  /* Velocity at (x,y); exclude = particle index to skip (its own singular core).
+     KH mode adds periodic images at +/- sheetLength. */
+  sim.velocityAt=function(x,y,exclude){
+    var u=0,v=0;
+    if(sim.mode==='plate'){
+      var a=sim.alphaRad(); u=Math.cos(a); v=Math.sin(a);
+      var bv=inducedVelocity(x,y,0.25,0,sim.boundGamma,0.02);
+      u+=bv.u; v+=bv.v;
+    }
+    var offsets=(sim.mode==='kh')?[-sim.sheetLength,0,sim.sheetLength]:[0];
+    for(var j=0;j<sim.particles.length;j++){
+      var q=sim.particles[j];
+      var rc=coreRadius(q.age,sim.nu,sim.rc0);
+      for(var o=0;o<offsets.length;o++){
+        if(j===exclude&&offsets[o]===0) continue;
+        var iv=inducedVelocity(x,y,q.x+offsets[o],q.y,q.g,rc);
+        u+=iv.u; v+=iv.v;
+      }
+    }
+    return {u:u,v:v};
+  };
+  sim.step=function(){
+    if(sim.mode==='plate'){
+      /* Solve bound + newly shed vortex SIMULTANEOUSLY from two equations:
+         (1) no-penetration at 3c/4 incl. the new shed vortex,
+         (2) Kelvin: G_shed = Gb_old - Gb_new (total circulation stays 0).
+         Omitting the new vortex from (1) makes the wake feedback unstable.
+         This also reproduces the Wagner start-up transient (initial lift
+         about half the steady value, growing as the wake convects away). */
+      var saved=sim.boundGamma;
+      sim.boundGamma=0;
+      var vw=sim.velocityAt(0.75,0,-1).v; /* freestream + old wake only */
+      sim.boundGamma=saved;
+      var xs=1.02,ys=0;
+      var coeffB=0.5/(TWO_PI*(0.25+0.0004)); /* v at 3c/4 per unit Gb */
+      var dxs=0.75-xs;
+      var coeffS=(1/TWO_PI)*dxs/(dxs*dxs+ys*ys+sim.rc0*sim.rc0);
+      var gNew=-(vw+coeffS*saved)/(coeffB-coeffS);
+      var shed=saved-gNew;
+      sim.boundGamma=gNew;
+      sim.particles.push({x:xs,y:ys,g:shed,age:0});
+      while(sim.particles.length>sim.cap){
+        sim.removedGamma+=sim.particles.shift().g;
+      }
+    }
+    /* RK2 (midpoint) advection of all particles */
+    var old=sim.particles.map(function(q){return {x:q.x,y:q.y,g:q.g,age:q.age};});
+    var mid=old.map(function(q,i){
+      var vel=sim.velocityAt(q.x,q.y,i);
+      return {x:q.x+0.5*sim.dt*vel.u,y:q.y+0.5*sim.dt*vel.v,g:q.g,age:q.age};
+    });
+    sim.particles=mid;
+    var next=old.map(function(q,i){
+      var vel=sim.velocityAt(mid[i].x,mid[i].y,i);
+      return {x:q.x+sim.dt*vel.u,y:q.y+sim.dt*vel.v,g:q.g,age:q.age+sim.dt};
+    });
+    sim.particles=next;
+    sim.time+=sim.dt; sim.steps++;
+    if(sim.mode==='plate'){
+      sim.clHistory.push(sim.cl());
+      if(sim.clHistory.length>1200) sim.clHistory.shift();
+    }
+    return sim;
+  };
+  sim.run=function(n){for(var i=0;i<n;i++)sim.step();return sim;};
+  return sim;
+}
+/* ---------- UI ---------- */
+var state={sim:null,playing:true};
+function $(id){return document.getElementById(id);}
+function readOpts(){
+  return {mode:$('mode').value,alpha:+$('alpha').value,dt:+$('dt').value,
+    nu:+$('nu').value,rc0:+$('rc').value,cap:+$('cap').value,amplitude:+$('amp').value};
+}
+function labels(){
+  $('aVal').textContent=(+$('alpha').value).toFixed(1)+'°';
+  $('dtVal').textContent=(+$('dt').value).toFixed(3);
+  $('nuVal').textContent=(+$('nu').value).toFixed(4);
+  $('rcVal').textContent=(+$('rc').value).toFixed(2);
+  $('capVal').textContent=$('cap').value;
+  $('ampVal').textContent=(+$('amp').value).toFixed(2);
+}
+function reset(){ labels(); state.sim=createSim(readOpts());
+  $('viewTitle').textContent=state.sim.mode==='kh'?'Kelvin–Helmholtz 剪切層捲起':'尾流渦粒子';
+  draw(); stats(); }
+function stats(){
+  var s=state.sim; if(!s) return;
+  $('stT').textContent=s.time.toFixed(2);
+  $('stN').textContent=s.particles.length+' / '+s.cap;
+  $('stGb').textContent=s.mode==='plate'?s.boundGamma.toFixed(3):'–';
+  $('stCl').textContent=s.mode==='plate'?s.cl().toFixed(3):'–';
+  $('stWake').textContent=s.wakeGamma().toFixed(3);
+  $('stTot').textContent=s.totalGamma().toExponential(1);
+}
+function draw(){
+  var s=state.sim; if(!s) return;
+  var cv=$('view'); if(!cv||!cv.getContext) return;
+  var ctx=cv.getContext('2d'); if(!ctx) return;
+  var W=cv.width,H=cv.height; ctx.clearRect(0,0,W,H);
+  var xmin,xmax,ymin,ymax;
+  if(s.mode==='kh'){xmin=-3.2;xmax=3.2;ymin=-1.35;ymax=1.35;}
+  else{
+    var mx=4.2; s.particles.forEach(function(q){if(q.x>mx)mx=q.x;});
+    xmax=Math.min(11,mx+0.4); xmin=-0.8;
+    var halfH=Math.max(1.5,(xmax-xmin)*H/W/2); ymin=-halfH;ymax=halfH;
+  }
+  function X(x){return (x-xmin)/(xmax-xmin)*W;}
+  function Y(y){return H-(y-ymin)/(ymax-ymin)*H;}
+  var scale=W/(xmax-xmin);
+  ctx.strokeStyle='#232a52';ctx.lineWidth=1;
+  ctx.beginPath();ctx.moveTo(0,Y(0));ctx.lineTo(W,Y(0));ctx.stroke();
+  if(s.mode==='plate'){
+    var a=s.alphaRad();
+    ctx.strokeStyle='#5b7bb4';ctx.fillStyle='#5b7bb4';
+    for(var k=0;k<4;k++){
+      var sx=26,sy=50+k*(H-100)/3,len=46;
+      var ex=sx+len*Math.cos(a),ey=sy-len*Math.sin(a);
+      ctx.beginPath();ctx.moveTo(sx,sy);ctx.lineTo(ex,ey);ctx.stroke();
+      ctx.beginPath();ctx.moveTo(ex,ey);
+      ctx.lineTo(ex-7*Math.cos(a-0.42),ey+7*Math.sin(a-0.42));
+      ctx.lineTo(ex-7*Math.cos(a+0.42),ey+7*Math.sin(a+0.42));
+      ctx.closePath();ctx.fill();
+    }
+    ctx.strokeStyle='#e8eefb';ctx.lineWidth=5;ctx.lineCap='round';
+    ctx.beginPath();ctx.moveTo(X(0),Y(0));ctx.lineTo(X(1),Y(0));ctx.stroke();
+    ctx.fillStyle='#a78bfa';
+    ctx.beginPath();ctx.arc(X(0.25),Y(0),6,0,7);ctx.fill();
+    ctx.fillStyle='#9db1d4';ctx.font='12px system-ui';
+    ctx.fillText('束縛渦 c/4',X(0.25)-24,Y(0)-14);
+    ctx.fillText('後緣脫渦',X(1)-10,Y(0)+22);
+  }else{
+    ctx.fillStyle='#9db1d4';ctx.font='12px system-ui';
+    ctx.fillText('上層較快 →',24,26);ctx.fillText('下層較慢 ←',24,H-16);
+  }
+  s.particles.forEach(function(q){
+    var xs=[q.x];
+    if(s.mode==='kh'){ /* wrap for display */
+      var L=s.sheetLength, wx=((q.x+L/2)%L+L)%L-L/2; xs=[wx-L,wx,wx+L];
+    }
+    var rc=coreRadius(q.age,s.nu,s.rc0);
+    var r=Math.max(2,Math.min(16,rc*scale*0.55+Math.abs(q.g)*260));
+    ctx.fillStyle=q.g<0?'rgba(251,146,60,0.75)':'rgba(56,189,248,0.75)';
+    xs.forEach(function(px){
+      if(px<xmin-0.3||px>xmax+0.3) return;
+      ctx.beginPath();ctx.arc(X(px),Y(q.y),r,0,7);ctx.fill();
+    });
+  });
+  drawChart();
+}
+function drawChart(){
+  var s=state.sim,cv=$('chart'); if(!s||!cv||!cv.getContext) return;
+  var ctx=cv.getContext('2d'); if(!ctx) return;
+  var W=cv.width,H=cv.height; ctx.clearRect(0,0,W,H);
+  ctx.fillStyle='#9db1d4';ctx.font='12px system-ui';
+  if(s.mode!=='plate'||s.clHistory.length<2){
+    ctx.fillText(s.mode==='kh'?'剪切層模式無升力歷程（切換回平板模式）':'累積中…',20,30);return;
+  }
+  var hist=s.clHistory,lo=Math.min(0,Math.min.apply(null,hist)),hi=Math.max(0.2,Math.max.apply(null,hist));
+  var pad=(hi-lo)*0.15+0.02;lo-=pad;hi+=pad;
+  function X(i){return 50+i/(Math.max(hist.length-1,1))*(W-80);}
+  function Y(v){return 16+(hi-v)/(hi-lo)*(H-48);}
+  ctx.strokeStyle='#2c2a55';ctx.beginPath();ctx.moveTo(50,Y(0));ctx.lineTo(W-30,Y(0));ctx.stroke();
+  ctx.fillText('0',34,Y(0)+4);ctx.fillText(hi.toFixed(2),8,24);
+  ctx.strokeStyle='#a78bfa';ctx.lineWidth=2;ctx.beginPath();
+  hist.forEach(function(v,i){if(i===0)ctx.moveTo(X(i),Y(v));else ctx.lineTo(X(i),Y(v));});
+  ctx.stroke();
+  var thin=2*Math.PI*s.alphaRad();
+  ctx.strokeStyle='#fb923c';ctx.setLineDash([6,5]);ctx.beginPath();
+  ctx.moveTo(50,Y(thin));ctx.lineTo(W-30,Y(thin));ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle='#fb923c';ctx.fillText('薄翼理論 2πα = '+thin.toFixed(3),W-210,Y(thin)-6);
+}
+var raf=(typeof requestAnimationFrame!=='undefined')?requestAnimationFrame:null;
+var viewCtx=null;
+try{var vc=$('view'); viewCtx=vc&&vc.getContext?vc.getContext('2d'):null;}catch(e){viewCtx=null;}
+function loop(){
+  if(state.playing&&state.sim){
+    var n=state.sim.particles.length;
+    var steps=n>450?1:(n>220?2:3); /* keep O(N^2) cost bounded per frame */
+    for(var i=0;i<steps;i++) state.sim.step();
+    draw();stats();
+  }
+  if(raf&&viewCtx) raf(loop);
+}
+$('playBtn').addEventListener('click',function(){
+  state.playing=!state.playing;
+  this.textContent=state.playing?'⏸ 暫停':'▶ 播放';
+});
+$('stepBtn').addEventListener('click',function(){
+  state.playing=false;$('playBtn').textContent='▶ 播放';
+  if(state.sim){state.sim.step();draw();stats();}
+});
+$('resetBtn').addEventListener('click',reset);
+['mode','alpha','dt','nu','rc','cap','amp'].forEach(function(id){
+  $(id).addEventListener('input',reset);
+  $(id).addEventListener('change',reset);
+});
+document.querySelectorAll('[data-preset]').forEach(function(btn){
+  btn.addEventListener('click',function(){
+    var k=btn.getAttribute('data-preset');
+    document.querySelectorAll('[data-preset]').forEach(function(b){b.classList.remove('on');});
+    btn.classList.add('on');
+    if(k==='kh'){$('mode').value='kh';}
+    else{$('mode').value='plate';$('alpha').value=(k==='start'?8:(k==='high'?16:0));}
+    reset();
+  });
+});
+reset();
+if(raf&&viewCtx) raf(loop);
+window.__app={inducedVelocity:inducedVelocity,coreRadius:coreRadius,
+  createSim:createSim,state:state};
+})();
+</script>
+</body>
+</html>
